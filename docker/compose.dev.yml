@@ -11,9 +11,6 @@ services:
     ports:
       - 3042:3042
     volumes:
-      - data:/data
-
-volumes:
-  data: null
+      - ../data:/data
 
 networks: {}

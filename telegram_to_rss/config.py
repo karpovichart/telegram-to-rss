@@ -9,10 +9,14 @@ password = os.environ.get("TG_PASSWORD")
 update_interval_seconds = int(os.environ.get("UPDATE_INTERVAL") or 3600)
 feed_size_limit = int(os.environ.get("FEED_SIZE") or 200)
 initial_feed_size = int(os.environ.get("INITIAL_FEED_SIZE") or 50)
-base_url = os.environ.get("BASE_URL")
+base_url = (os.environ.get("BASE_URL") or "").rstrip("/")
+if base_url and "://" not in base_url:
+    base_url = "http://" + base_url
 bind = os.environ.get("BIND") or "127.0.0.1:3042"
-max_video_size_mb = int(os.environ.get("MAX_VIDEO_SIZE_MB", 10))
-max_video_size = max_video_size_mb * 1024 * 1024
+max_file_size_mb = int(
+    os.environ.get("MAX_FILE_SIZE_MB", os.environ.get("MAX_VIDEO_SIZE_MB", 10))
+)
+max_file_size = max_file_size_mb * 1024 * 1024
 
 loglevel = os.environ.get("LOGLEVEL", "INFO").upper()
 

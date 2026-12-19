@@ -12,6 +12,13 @@ Generate an RSS feed from your Telegram chats. You digital minimalism friend.
 
 ## Quick start
 
+### Kubernetes (Helm)
+
+The Helm chart is available in [`charts/telegram-to-rss`](charts/telegram-to-rss).
+It includes persistent storage and supports either Ingress or Gateway API
+HTTPRoute. See the [chart documentation](charts/telegram-to-rss/README.md) for
+installation, SOPS secrets, and configuration examples.
+
 ### Docker 
 
 1. Get `api_id` an `api_hash` at https://my.telegram.org
@@ -66,7 +73,7 @@ Generate an RSS feed from your Telegram chats. You digital minimalism friend.
 Available environment variables (\* marks required ones):
 - \* `TG_API_ID` - api_id from https://my.telegram.org  
 - \* `TG_API_HASH` - api_hash from https://my.telegram.org
-- \* `BASE_URL` - address of your server that hosts this app, used in RSS feeds to correctly set image addresses
+- \* `BASE_URL` - public base URL of your server, including `http://` or `https://`; used in RSS feeds to build image links
 - `TG_PASSWORD` - your telegram password, required if 2fa is enabled on the account
 - `BIND` - `host:port` to bind to on the server. Default: `127.0.0.1:3042`
 - `LOGLEVEL` - log level for the app ([supported values](https://docs.python.org/3/library/logging.html#logging-levels)). Default: `INFO`
@@ -74,4 +81,4 @@ Available environment variables (\* marks required ones):
 - `FEED_SIZE` - size of the RSS feed. When your RSS feed grows larger than the limit, older entries are going to be discarded. Default: 200.
 - `INITIAL_FEED_SIZE` - number of messages we fetch for any new feed on the first run. Default value: 50.
 - `UPDATE_INTERVAL` - how often the app should fetch new messages from Telegram and regenerate RSS feeds (in seconds). Default: 3600.
-- `MAX_VIDEO_SIZE_MB` - the maximum allowed size (in megabytes) for video files to be downloaded from Telegram. Default value: 10.
+- `MAX_FILE_SIZE_MB` - the maximum allowed size (in megabytes) for each downloaded media file, including photos, images, and videos. Default value: 10. `MAX_VIDEO_SIZE_MB` remains supported as a fallback for existing configurations.

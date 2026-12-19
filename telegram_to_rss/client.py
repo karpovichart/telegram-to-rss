@@ -76,6 +76,9 @@ class TelegramToRssClient:
         ).collect()
         return messages
 
+    async def download_profile_photo(self, entity, file_path: str):
+        return await self._telethon.download_profile_photo(entity, file=file_path)
+
     @property
     def qr_code_url(self):
         return self._qr_code_url

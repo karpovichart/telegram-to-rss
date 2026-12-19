@@ -6,12 +6,16 @@ from pathlib import Path
 import logging
 
 
+class MediaTooLargeError(Exception):
+    pass
+
+
 class TelegramPoller:
     _client: TelegramToRssClient
     _message_limit: int
     _new_feed_limit: int
     _static_path: Path
-    _max_video_size: int
+    _max_file_size: int
 
     def __init__(
         self,
@@ -19,13 +23,13 @@ class TelegramPoller:
         message_limit: int,
         new_feed_limit: int,
         static_path: Path,
-        max_video_size: int,
+        max_file_size: int,
     ) -> None:
         self._client = client
         self._message_limit = message_limit
         self._new_feed_limit = new_feed_limit
         self._static_path = static_path
-        self._max_video_size = max_video_size
+        self._max_file_size = max_file_size
 
 
     async def fetch_dialogs(self):
@@ -59,7 +63,12 @@ class TelegramPoller:
     async def create_feed(self, dialog: custom.Dialog):
         logging.debug("TelegramPoller.create_feed %s %s", dialog.name, dialog.id)
 
-        feed = await Feed.create(id=dialog.id, name=dialog.name)
+        feed = await Feed.create(
+            id=dialog.id,
+            name=dialog.name,
+            username=self._get_dialog_username(dialog),
+        )
+        await self._sync_feed_avatar(dialog, feed)
 
         logging.debug("TelegramPoller.create_feed -> get_dialog_messages")
         dialog_messages = await self._client.get_dialog_messages(
@@ -74,6 +83,8 @@ class TelegramPoller:
     @atomic()
     async def update_feed(self, dialog: custom.Dialog):
         feed = await Feed.get(id=dialog.id)
+        feed.username = self._get_dialog_username(dialog)
+        await self._sync_feed_avatar(dialog, feed)
         last_feed_entry = await FeedEntry.filter(feed=feed).order_by("-date").first()
         logging.debug(
             f"TelegramPoller.update_feed -> last feed entry {last_feed_entry}",
@@ -124,6 +135,16 @@ class TelegramPoller:
             logging.debug(f"Deleting FeedEntry with id: {entry.id}")
             await entry.delete()
 
+    @staticmethod
+    def _get_dialog_username(dialog: custom.Dialog) -> str | None:
+        username = getattr(dialog.entity, "username", None)
+        if username:
+            return username
+        for item in getattr(dialog.entity, "usernames", []) or []:
+            if getattr(item, "active", False):
+                return item.username
+        return None
+
     async def _process_new_dialog_messages(
         self, feed: Feed, dialog_messages: list[custom.Message]
     ):
@@ -159,20 +180,30 @@ class TelegramPoller:
                 last_processed_message = filtered_dialog_messages[-1]
 
                 if dialog_message.photo:
-                    await self._download_media(dialog_message, last_processed_message, feed, 'photo')
+                    photo_size = self._get_photo_size(dialog_message.photo)
+                    if photo_size is not None and photo_size > self._max_file_size:
+                        self._skip_oversized_media(
+                            dialog_message, last_processed_message, photo_size
+                        )
+                    else:
+                        await self._download_media(
+                            dialog_message, last_processed_message, feed, 'photo'
+                        )
 
                 if isinstance(dialog_message.media, types.MessageMediaDocument):
                     document = dialog_message.media.document
                     mime_type = getattr(document, 'mime_type', None)
+                    document_size = getattr(document, 'size', None)
+                    if (
+                        document_size is not None
+                        and document_size > self._max_file_size
+                    ):
+                        self._skip_oversized_media(
+                            dialog_message, last_processed_message, document_size
+                        )
+                        continue
                     if mime_type:
                         if mime_type.startswith("video/"):
-                            video_size = document.size
-                            if video_size > self._max_video_size:
-                                logging.info(
-                                    f"Video in message {dialog_message.id} is too large ({video_size} bytes). Skipping download."
-                                )
-                                last_processed_message.downloaded_media.append("TOO_LARGE")
-                                continue
                             await self._download_media(dialog_message, last_processed_message, feed, 'video')
                         elif mime_type.startswith("image/"):
                             await self._download_media(dialog_message, last_processed_message, feed, 'image')
@@ -201,6 +232,60 @@ class TelegramPoller:
             )
         return feed_entries
 
+    async def _sync_feed_avatar(self, dialog: custom.Dialog, feed: Feed):
+        photo = getattr(dialog.entity, "photo", None)
+        photo_id = getattr(photo, "photo_id", None)
+        if photo_id is None:
+            for old_avatar in self._static_path.glob(f"{feed.id}-avatar-*.jpg"):
+                old_avatar.unlink(missing_ok=True)
+            return
+
+        avatar_path = self._static_path.joinpath(
+            f"{feed.id}-avatar-{photo_id}.jpg"
+        )
+        if avatar_path.exists():
+            return
+
+        try:
+            downloaded_path = await self._client.download_profile_photo(
+                dialog.entity, str(avatar_path)
+            )
+            if downloaded_path is None:
+                return
+
+            downloaded_path = Path(downloaded_path)
+            for old_avatar in self._static_path.glob(f"{feed.id}-avatar-*.jpg"):
+                if old_avatar != downloaded_path:
+                    old_avatar.unlink(missing_ok=True)
+            logging.info(
+                "Downloaded channel avatar for %s to %s", feed.id, downloaded_path
+            )
+        except Exception as e:
+            logging.warning("Downloading channel avatar failed for %s: %s", feed.id, e)
+
+    @staticmethod
+    def _get_photo_size(photo):
+        sizes = getattr(photo, 'sizes', [])
+        byte_sizes = []
+        for size in sizes:
+            size_bytes = getattr(size, 'size', None)
+            if size_bytes is None:
+                progressive_sizes = getattr(size, 'sizes', [])
+                if progressive_sizes:
+                    size_bytes = max(progressive_sizes)
+            if size_bytes is not None:
+                byte_sizes.append(size_bytes)
+        return max(byte_sizes) if byte_sizes else None
+
+    @staticmethod
+    def _skip_oversized_media(dialog_message, feed_entry, size_bytes):
+        logging.info(
+            "Media in message %s is too large (%s bytes). Skipping download.",
+            dialog_message.id,
+            size_bytes,
+        )
+        feed_entry.downloaded_media.append("TOO_LARGE")
+
     async def _download_media(self, dialog_message, last_processed_message, feed, media_type):
         try:
             feed_entry_media_id = "{}-{}".format(
@@ -210,6 +295,10 @@ class TelegramPoller:
             media_path = self._static_path.joinpath(feed_entry_media_id)
 
             def progress_callback(current, total, media_path=media_path):
+                if current > self._max_file_size or total > self._max_file_size:
+                    raise MediaTooLargeError(
+                        f"Media exceeds the {self._max_file_size} byte limit"
+                    )
                 logging.debug(
                     "Downloading %s %s: %s out of %s",
                     media_type,
@@ -223,6 +312,19 @@ class TelegramPoller:
             )
             last_processed_message.downloaded_media.append(Path(res_path).name)
             logging.debug(f"Downloaded {media_type} to {res_path}")
+        except MediaTooLargeError as e:
+            for partial_path in media_path.parent.glob(media_path.name + "*"):
+                if (
+                    partial_path.is_file()
+                    and (partial_path == media_path or partial_path.stem == media_path.name)
+                ):
+                    partial_path.unlink(missing_ok=True)
+            logging.info(
+                "Media in message %s is too large; skipping download: %s",
+                dialog_message.id,
+                e,
+            )
+            last_processed_message.downloaded_media.append("TOO_LARGE")
         except Exception as e:
             logging.warning(
                 f"Downloading {media_type} failed with {e} for message {dialog_message.id} {dialog_message.date} {dialog_message.text}",

@@ -35,6 +35,16 @@ def generate_feed(feed_render_dir: Path, feed: Feed):
     )
     ET.SubElement(rss_feed_el, "description").text = feed.name
 
+    avatar_pattern = f"{feed.id}-avatar-*.jpg"
+    avatar_files = list(feed_render_dir.glob(avatar_pattern))
+    if avatar_files:
+        avatar_file = max(avatar_files, key=lambda path: path.stat().st_mtime)
+        avatar_url = "{}/static/{}".format(base_url, avatar_file.name)
+        image = ET.SubElement(rss_feed_el, "image")
+        ET.SubElement(image, "url").text = avatar_url
+        ET.SubElement(image, "title").text = feed.name
+        ET.SubElement(image, "link").text = feed_url
+
     for feed_entry in feed.entries:
         [feed_id, entry_id] = parse_feed_entry_id(feed_entry.id)
         feed_entry_url = "https://t.me/c/{}/{}".format(
@@ -79,7 +89,16 @@ def generate_feed(feed_render_dir: Path, feed: Feed):
         if media_download_failure:
             content += "<br /><strong>Downloading some of the media for this message failed. Open Telegram to view it.</strong>"
         if media_too_large:
-            content += "<br /><strong>The video is too large.</strong>"
+            content += "<br /><strong>The media file is too large.</strong>"
+        if feed.username:
+            browser_post_url = "https://tg.me/{}/{}".format(
+                feed.username, entry_id
+            )
+            content += (
+                '<br /><a href="{}">Open this post in a browser (TG.ME)</a>'.format(
+                    browser_post_url
+                )
+            )
 
         ET.SubElement(rss_item_el, "description").text = content
         ET.SubElement(rss_item_el, "pubDate").text = feed_entry.date.isoformat()
