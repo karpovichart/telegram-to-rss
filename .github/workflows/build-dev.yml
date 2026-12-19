@@ -1,33 +1,54 @@
-name: Build Docker image dev
+name: Publish telegram-to-rss dev image
+
 on:
   push:
-    # Run pipeline for commits on branch main
     branches:
-      - "main"
-      - "!testing/**"
-      - "!feature/**"
-      - "!hotfix/**"
+      - main
+      - '!testing/**'
+      - '!feature/**'
+      - '!hotfix/**'
+
+permissions:
+  contents: read
 
 jobs:
-  build-dev:
-    runs-on: [ubuntu-22.04]
+  build-and-push:
+    runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout
+      - name: Check out repository
         uses: actions/checkout@v4
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-      - name: Login to Docker Hub
+
+      - name: Generate image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: aigoncharov/telegram-to-rss
+          tags: |
+            type=raw,value=dev
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Build and push dev
-        uses: docker/build-push-action@v5
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
         with:
           context: .
-          file: docker/Dockerfile
+          file: ./docker/Dockerfile
           push: true
-          tags: aigoncharov/telegram-to-rss:dev
           platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=telegram-to-rss
+          cache-to: type=gha,scope=telegram-to-rss,mode=max
